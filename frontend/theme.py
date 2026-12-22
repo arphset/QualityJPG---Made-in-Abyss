@@ -305,16 +305,24 @@ custom_css = """
         border: 1px solid rgba(100, 180, 255, 0.2);
     }
     body { background: #0a0f1a !important; }
-    .score-card {
-        background: linear-gradient(135deg, rgba(59, 130, 246, 0.2), rgba(139, 92, 246, 0.2));
-        border: 2px solid rgba(56, 189, 248, 0.4);
-        border-radius: 16px;
-        padding: 2rem;
-        text-align: center;
-        margin: 1rem 0;
+    .score-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+        gap: 12px;
+        margin: 8px 0;
     }
-    .score-value { font-size: 4rem; font-weight: 700; color: #38bdf8; }
-    .score-verdict { font-size: 1.5rem; color: #e2e8f0; margin-top: 0.5rem; }
+    .score-grid > div {
+        display: flex; flex-direction: column; justify-content: center;
+        padding: 18px 12px; text-align: center;
+        background: #131e31; border: 1px solid #334661; border-radius: 14px;
+    }
+    .score-grid span { color: #c5d5ed; font-size: .94rem; line-height: 1.4; }
+    .score-grid strong { font-size: 1.8rem; color: #f1f6ff; font-variant-numeric: tabular-nums; }
+    .score-grid .score-total { background: #112d46; border-color: #3e94c6; }
+    .score-grid .score-value { color: #62d2ff; font-size: 2rem; }
+    @container (max-width: 578px) {
+        .score-grid .score-total { grid-column: 1 / -1; }
+    }
     .penalty-item {
         background: rgba(239, 68, 68, 0.1);
         border-left: 3px solid #ef4444;

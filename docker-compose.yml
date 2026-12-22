@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: qualityjpg_user
       POSTGRES_PASSWORD: qualityjpg_secret
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Скрипты выполняются при первой инициализации тома pgdata (по алфавиту)
@@ -21,12 +21,34 @@ services:
       timeout: 5s
       retries: 5
 
+  ml:
+    image: qualityjpg:perceptual
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "ML&CV_Module/service.py"]
+    volumes:
+      - ./ML&CV_Module:/app/ML&CV_Module:ro
+      - ./test_jpegs/yolov8n.pt:/weights/yolov8n.pt:ro
+    environment:
+      YOLO_WEIGHTS: /weights/yolov8n.pt
+      OLLAMA_HOST: http://host.docker.internal:11434
+      OLLAMA_MODEL: qwen2.5:3b
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   app:
+    image: qualityjpg:perceptual
+    pull_policy: never
     build: .
     container_name: qualityjpg_app
     restart: unless-stopped
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     volumes:
       # ВАЖНО: сначала подтомы, потом общий том!
       - ./frontend/uploads:/app/frontend/uploads
@@ -42,12 +64,20 @@ services:
       - OLLAMA_HOST=http://host.docker.internal:11434
       - APP_TIMEZONE=Europe/Moscow
       # Веса YOLO из смонтированной папки: не скачиваются заново при пересоздании контейнера
-      - YOLO_WEIGHTS=/app/frontend/yolov8n.pt
+      - YOLO_WEIGHTS=/app/test_jpegs/yolov8n.pt
       - OLLAMA_MODEL=qwen2.5:3b
       # Учётная запись администратора создаётся при первом запуске, если её нет
       - ADMIN_LOGIN=${ADMIN_LOGIN:-admin}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin12345}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - ML_URL=http://ml:8080
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
     depends_on:
+      ml:
+        condition: service_healthy
       db:
         condition: service_healthy
     extra_hosts:

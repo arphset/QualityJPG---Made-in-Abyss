@@ -16,3 +16,9 @@ node_modules
 .dockerignore
 Dockerfile
 docker-compose.yml
+dataset
+frontend/uploads
+*.dump
+.codebase-memory
+
+models/runtime

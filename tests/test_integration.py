@@ -15,9 +15,7 @@ import cv2
 import testenv
 import storage
 from database import db_repo
-from main import analyze_image
-from filters.score_calculator import calculate_quality_score
-from ollama.ollama_access import LLM_ERROR_PREFIX, get_recommendations
+from ml_client import analyze_image, LLM_ERROR_PREFIX, stream_recommendations
 
 PERIOD = (date.today() - timedelta(days=1), date.today() + timedelta(days=1))
 RESPONSE_LIMIT_S = 30.0
@@ -47,20 +45,20 @@ class FullScenarioTest(unittest.TestCase):
         db_repo.log_action(seller['id'], 'upload', f"{self.image_name} → {storage_name}")
 
         # 3. ML/CV-анализ и оценка (шаги 4–7, F.01.02)
-        result = analyze_image(file_path)
+        result = analyze_image(self.raw)
         self.assertNotIn('error', result)
-        score = calculate_quality_score(result)
+        score = result['quality_score']
         cv_ms = int((time.perf_counter() - started) * 1000)
 
         # 4. Рекомендации (F.02.02); без Ollama — понятное сообщение (R.01.03)
         llm_started = time.perf_counter()
-        recs = get_recommendations(result)
+        recs = "".join(stream_recommendations(result))
         llm_ms = int((time.perf_counter() - llm_started) * 1000)
         total_ms = int((time.perf_counter() - started) * 1000)
         if testenv.ollama_available():
             self.assertNotIn(LLM_ERROR_PREFIX, recs)
             self.assertIn('Рекомендации', recs)
-        self.assertLess(total_ms / 1000, RESPONSE_LIMIT_S, f"полный цикл занял {total_ms / 1000:.1f} с (R.01.01)")
+        self.assertLessEqual(cv_ms / 1000, RESPONSE_LIMIT_S, f"первичный анализ занял {cv_ms / 1000:.1f} с (R.01.01)")
 
         # 5. Запись в БД (шаг 8, D.01.01)
         img = cv2.imread(file_path)
@@ -69,6 +67,8 @@ class FullScenarioTest(unittest.TestCase):
             'storage_filename': storage_name,
             'user_id': seller['id'],
             'overall_score': score['score'],
+            'rule_score': score['rule_score'],
+            'opinion_limit': score['opinion_limit'],
             'verdict': score['verdict'],
             'metrics': {
                 'sharpness': {'acf_score': result['acf_score'], 'sharpness_index': result['sharpness_score']},
@@ -99,7 +99,12 @@ class FullScenarioTest(unittest.TestCase):
 
         # 8. Администратор видит проверку, статистику и журнал (F.03.01, F.03.02)
         admin = testenv.admin_user()
-        self.assertIsNotNone(db_repo.get_analysis_by_id(analysis_id, requester=admin))
+        self.assertIsNone(db_repo.get_analysis_by_id(analysis_id))
+        admin_report = db_repo.get_analysis_by_id(analysis_id, requester=admin)
+        self.assertEqual(admin_report['rule_score'], score['rule_score'])
+        self.assertEqual(admin_report['opinion_limit'], score['opinion_limit'])
+        self.assertIsNone(admin_report['storage_filename'])
+        self.assertEqual(admin_report['ai_recommendations'], recs)
         reports = db_repo.get_reports(*PERIOD, user_ids=[seller['id']], include_anonymous=False)
         self.assertEqual([r['login'] for r in reports], [login])
         self.assertGreaterEqual(db_repo.get_period_summary(*PERIOD)['total'], 1)

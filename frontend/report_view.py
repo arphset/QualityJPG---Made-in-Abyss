@@ -1,3 +1,4 @@
+from html import escape
 import json
 import math
 import os
@@ -94,6 +95,58 @@ def thumbnail_data_uri(storage_filename: str):
     return 'data:image/jpeg;base64,' + base64.b64encode(thumb).decode('ascii')
 
 
+def score_summary(rule, opinion, total):
+    """Explain the stored values without recomputing the model prediction."""
+    if rule is None:
+        return "В старом отчёте сохранён только итоговый балл."
+    if opinion is None:
+        text = "На ровном белом фоне MUSIQ пропущена. Используем техническую оценку."
+    elif opinion < rule:
+        text = "За основу взяли более низкую визуальную оценку. MUSIQ не указывает конкретную причину."
+    elif rule < opinion:
+        text = "За основу взяли более низкую техническую оценку."
+    else:
+        text = "Обе оценки совпали."
+    base = rule if opinion is None else min(rule, opinion)
+    if base > total:
+        text += f" Дополнительные потери составили {base - total:.1f} балла ({base:.1f} − {base - total:.1f} = {total:.1f})."
+    return text
+
+
+def copy_report(recs, total, rule, opinion):
+    if rule is None:
+        return recs
+    visual = f"{opinion:.1f}/10" if opinion is not None else "пропущена"
+    return (f"Техническая оценка: {rule:.1f}/10\nВизуальная оценка MUSIQ: {visual}\n"
+            f"Итоговая оценка: {total:.1f}/10\n\n{recs}")
+
+
+def render_scores(total, verdict, rule=None, opinion=None):
+    cards = []
+    if rule is not None:
+        visual = f"{opinion:.1f}/10" if opinion is not None else "Пропущена"
+        cards.extend([
+            f'<div><span>Техническая оценка</span><strong>{rule:.1f}/10</strong></div>',
+            f'<div><span>Визуальная оценка · MUSIQ</span><strong>{visual}</strong></div>',
+        ])
+    cards.append(f'<div class="score-total"><span>Итоговая оценка</span>'
+                 f'<strong class="score-value">{total:.1f}/10</strong>'
+                 f'<span>{escape(verdict)}</span></div>')
+    st.markdown('<div class="score-grid">' + ''.join(cards) + '</div>', unsafe_allow_html=True)
+    st.write(score_summary(rule, opinion, total))
+
+
+def render_penalties(penalties):
+    # The model difference is already shown by the two scores, not a defect.
+    items = [p for p in penalties if not p.startswith("Оценка снимка целиком (MUSIQ)")]
+    if items:
+        st.markdown("**Что повлияло на оценку**")
+        for item in items:
+            st.markdown(f'<div class="penalty-item">{escape(item)}</div>', unsafe_allow_html=True)
+    elif penalties:
+        st.caption("Технических штрафов нет. Проверьте, хорошо ли видны товар и важные детали.")
+
+
 def render_report_details(record: dict, show_owner: bool = False):
     """
     Полный текстовый отчёт проверки из БД: фото из хранилища, оценка, метрики, дефекты, советы.
@@ -102,8 +155,10 @@ def render_report_details(record: dict, show_owner: bool = False):
     col_img, col_info = st.columns([1, 1.2])
 
     with col_img:
-        img = storage.read_image(record['storage_filename'])
-        if img is not None:
+        img = storage.read_image(record['storage_filename']) if not show_owner else None
+        if show_owner:
+            st.caption("Фотография доступна только владельцу в разделе «Мои проверки».")
+        elif img is not None:
             st.image(img, channels="BGR", use_container_width=True)
         else:
             st.warning("🖼️ Файл изображения не найден в хранилище")
@@ -112,12 +167,8 @@ def render_report_details(record: dict, show_owner: bool = False):
 
     with col_info:
         verdict = record.get('verdict') or '—'
-        st.markdown(f"""
-        <div class="score-card" style="padding:1.2rem;margin-top:0;">
-            <div class="score-value" style="font-size:3rem;">{VERDICT_EMOJI.get(verdict, '')} {safe_float(record['overall_score']):.1f}/10</div>
-            <div class="score-verdict">{verdict}</div>
-        </div>
-        """, unsafe_allow_html=True)
+        render_scores(safe_float(record['overall_score']), verdict,
+                      record.get('rule_score'), record.get('opinion_limit'))
         meta = f"🕒 {fmt_dt(record.get('upload_date'))}"
         if show_owner:
             meta += f" • 👤 {record.get('login') or 'Без учётной записи'}"
@@ -125,11 +176,7 @@ def render_report_details(record: dict, show_owner: bool = False):
             meta += f" • ⏱️ {record['total_time_ms'] / 1000:.1f} с"
         st.caption(meta + f" • ID: {str(record['id'])[:8]}…")
 
-        penalties = parse_json_list(record.get('penalties'))
-        if penalties:
-            st.markdown("**📉 Что снизило оценку:**")
-            for penalty in penalties:
-                st.markdown(f'<div class="penalty-item">{penalty}</div>', unsafe_allow_html=True)
+        render_penalties(parse_json_list(record.get('penalties')))
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("ACF Score", f"{safe_float(record.get('acf_score')):.3f}")
@@ -149,10 +196,11 @@ def render_report_details(record: dict, show_owner: bool = False):
         for issue in issues:
             st.text("• " + issue)
     else:
-        st.success("✅ Фото соответствует стандартам!")
+        st.success("По измеренным параметрам явных дефектов не найдено.")
 
     recs = record.get('ai_recommendations')
     if recs:
         render_recommendations(recs)
         with st.expander("📋 Текст отчёта для копирования"):
-            st.code(recs, language="text")
+            st.code(copy_report(recs, record["overall_score"], record.get("rule_score"),
+                                record.get("opinion_limit")), language="text")

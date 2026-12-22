@@ -1,4 +1,5 @@
-FROM python:3.11-slim
+ARG QUALITYJPG_BASE=dependencies
+FROM python:3.11-slim AS dependencies
 
 # Системные зависимости для OpenCV (исправлено имя пакета)
 RUN apt-get update && apt-get install -y \
@@ -11,6 +12,13 @@ WORKDIR /app
 # Копируем зависимости и устанавливаем
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+FROM ${QUALITYJPG_BASE}
+WORKDIR /app
+# Only MUSIQ is used. Torch, torchvision, OpenCV, scipy and numpy are already installed.
+RUN pip install --no-cache-dir --no-deps pyiqa==0.1.17 huggingface-hub==0.28.1
+COPY models/ /app/models/
+RUN python models/fetch.py
 
 # Копируем весь проект
 COPY . .

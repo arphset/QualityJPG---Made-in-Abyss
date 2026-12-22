@@ -87,6 +87,9 @@ def _grabcut_mask(image):
     rect = (int(sw * 0.08), int(sh * 0.08), int(sw * 0.84), int(sh * 0.84))
     gc = np.zeros((sh, sw), np.uint8)
     try:
+        # GrabCut использует случайную инициализацию. Состояние генератора
+        # рабочего потока не должно зависеть от предыдущих фотографий.
+        cv2.setRNGSeed(0)
         cv2.grabCut(small, gc, rect, np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64),
                     3, cv2.GC_INIT_WITH_RECT)
     except cv2.error:

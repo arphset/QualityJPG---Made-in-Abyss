@@ -1,0 +1,14 @@
+# docker compose -p labjpg -f docker-compose.yml -f compose.lab.yml up -d
+services:
+  db:
+    container_name: labjpg_db
+    ports: !override ["127.0.0.1:15432:5432"]
+  app:
+    container_name: labjpg_app
+    ports: !override ["127.0.0.1:18501:8501"]
+    environment:
+      ADMIN_LOGIN: admin
+      ADMIN_PASSWORD: ${LAB_PASSWORD:?Set a disposable LAB_PASSWORD}
+    volumes:
+      - ./dataset/uploads:/app/frontend/uploads
+      - ./dataset:/dataset

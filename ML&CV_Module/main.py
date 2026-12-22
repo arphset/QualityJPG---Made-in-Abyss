@@ -5,11 +5,12 @@ from filters.brightness_filter import check_brightness
 from filters.YOLO import detect_objects_yolo
 from filters.subject import find_subject
 from filters.artifacts import check_artifacts
+from filters.score_calculator import resolution_penalty, scene_penalties, opinion_limit
+from filters.perception import analyze_scene
 
 # Все метрики считаются на копии с длинной стороной 1024 px: так оценка не зависит от разрешения камеры
 # (4000 px с телефона и 1000 px скриншот оцениваются одинаково), а анализ идёт быстрее.
 WORK_SIDE = 1024
-MIN_GOOD_SIDE = 800   # маркетплейсы требуют от ~700–900 px по длинной стороне
 NOISE_START, NOISE_END = 1.6, 3.2   # оценка шума на копии 1024 px: у 95% чистых фото ≤ ~1.1
 
 
@@ -65,7 +66,11 @@ def analyze_image(image_path):
     noise_sigma = blur_data["noise_sigma"]
     noise_severity = float(np.clip((noise_sigma - NOISE_START) / (NOISE_END - NOISE_START), 0.0, 1.0))
 
-    issues = []
+    scene = analyze_scene(work, subject)
+    risks = scene_penalties({**scene, **brightness_data})
+    issues = [label for label, amount in risks if round(amount, 1) > 0]
+    if opinion_limit(scene) < 6:
+        issues.append("Низкая общая визуальная оценка по снимку целиком")
     empty_frame = blur_data["edge_blocks"] < 6
     if empty_frame:
         issues.append("В кадре почти нет деталей — товар не виден")
@@ -102,16 +107,16 @@ def analyze_image(image_path):
     elif not empty_frame:
         issues.append("Главный объект не удалось выделить (сложный фон или сцена)")
 
-    long_side = max(h, w)
-    if long_side < MIN_GOOD_SIDE:
-        issues.append(f"Низкое разрешение ({w}x{h}), рекомендуется от {MIN_GOOD_SIDE} px по длинной стороне")
+    if round(resolution_penalty(w, h), 1) > 0:
+        issues.append(f"Низкое разрешение ({w}x{h}), рекомендуется от 800 × 600 пикселей в любой ориентации")
 
     if not issues:
-        print("\n✅ ФОТО ОТЛИЧНОЕ! Можно публиковать.")
+        print("\n✅ Явных дефектов не найдено.")
     else:
         print(f"\n❌ ПРОБЛЕМЫ: {', '.join(issues)}")
 
     return {
+        **scene,
         # Ключи прежней версии (UI, БД, LLM, тесты)
         "acf_score": blur_data["acf_score"],
         "laplacian_var": blur_data["laplacian_var"],

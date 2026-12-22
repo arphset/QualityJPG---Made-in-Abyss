@@ -1,0 +1,20 @@
+chrome 159.0.8154.113 Перетащите фото сюда
+До 10 МБ · JPG или PNG
+Загрузить фото
+upload errors OK
+chrome primary 6.03 7.5/10
+clipboard OK
+chrome scores and history OK
+chrome OK
+msedge 159.0.4402.78 Перетащите фото сюда
+До 10 МБ · JPG или PNG
+Загрузить фото
+msedge primary 2.52 7.5/10
+msedge scores and history OK
+msedge OK
+firefox 162.0.1 Перетащите фото сюда
+До 10 МБ · JPG или PNG
+Загрузить фото
+firefox primary 3.22 7.5/10
+firefox scores and history OK
+firefox OK

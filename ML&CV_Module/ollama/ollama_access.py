@@ -24,6 +24,7 @@ LLM_ERROR_PREFIX = "⚠️ Ошибка связи с Ollama"
 _client = OpenAI(
     base_url=f"{OLLAMA_HOST}/v1",
     api_key="ollama",
+    max_retries=0,
     http_client=httpx.Client(timeout=OLLAMA_TIMEOUT, trust_env=False),
 )
 
@@ -69,6 +70,8 @@ def _build_prompt(data: dict):
     prompt_metrics = "\n".join(line for line in metrics_text.split("\n")
                                if not line.startswith(("Шум", "Качество JPEG")))
 
+    if data.get("musiq") is not None:
+        metrics_text += f"\nОценка снимка целиком (MUSIQ, из 100): {data['musiq']:.1f}"
     issues = data.get('issues', [])
     issues_text = ", ".join(issues) if issues else "Проблем не выявлено"
 
@@ -119,24 +122,18 @@ def _build_prompt(data: dict):
 КОММЕНТАРИЙ ПО ЗАПОЛНЕНИЮ (учти в рекомендациях):
 {fill_comment}
 
-ФОРМАТ ОТВЕТА (пример):
+Ответь на русском одной или двумя короткими фразами. Предложи конкретное действие для наиболее важной из перечисленных проблем. Если проблем нет, скажи об этом. Не придумывай недостатков и не оценивай готовность к публикации. Не добавляй заголовков и списков."""
 
-Оценка качества:
-Фото чёткое (индекс чёткости 0.85). Товар хорошо виден, экспозиция в норме.
-
-Рекомендации:
-1. Фото готово к публикации.
-2. Можно немного увеличить заполнение кадра.
-3. Попробуйте добавить больше деталей в фон.
-
-ТВОЙ ОТВЕТ (начни со строки "Оценка качества:", точно в таком же формате, только с реальными данными из МЕТРИКИ и ПРОБЛЕМЫ выше):"""
-
-    return f"Метрики фото:\n{metrics_text}\n\n", prompt
+    return f"Метрики фото:\n{metrics_text}\n\nОценка качества:\n{sharpness_verdict}\n", prompt
 
 
-# Запасные советы на случай, если модель не дописала раздел «Рекомендации» (маленькая модель
-# при temperature 0.7 изредка останавливается после оценки). Ключ — фрагмент текста проблемы.
+# Гарантированный набор советов по каждому типу дефекта.
 _FALLBACK_TIPS = [
+    (("блик",), "Выключите вспышку, сместите источник света в сторону и проверьте читаемость надписей."),
+    (("обрезка",), "Если это общий вид товара, отодвиньте камеру и оставьте поля вокруг предмета."),
+    (("чёрные поля",), "Загрузите исходную фотографию без рамок и полос снимка экрана."),
+    (("общая визуальная",), "Сравните с другим кадром при рассеянном свете и проверьте детали при увеличении."),
+    (("нет деталей",), "Снимите товар крупным планом на контрастном фоне."),
     (("размыт", "смаз", "чёткость"), "Переснимите товар: держите камеру неподвижно или используйте опору, "
                                      "наведите фокус на товар."),
     (("тёмное", "темно"), "Добавьте света или увеличьте экспозицию."),
@@ -146,7 +143,7 @@ _FALLBACK_TIPS = [
     (("контраст",), "Протрите объектив и снимайте при более ярком, направленном свете."),
     (("мало места", "смещён"), "Снимите товар крупнее и разместите его по центру кадра."),
     (("не удалось выделить",), "Снимите товар на однородном фоне, чтобы он был главным в кадре."),
-    (("разрешение",), "Загрузите фото в исходном размере — не меньше 800 px по длинной стороне."),
+    (("разрешение",), "Загрузите фото в исходном размере — от 800 × 600 пикселей в любой ориентации."),
     (("сжато",), "Загрузите оригинал фото без пересжатия (не из мессенджера)."),
     (("шум",), "Снимайте при хорошем освещении: шум появляется при нехватке света."),
 ]
@@ -160,8 +157,8 @@ def _fallback_recommendations(data: dict):
             if any(k in low for k in keys) and tip not in tips:
                 tips.append(tip)
     if not tips:
-        tips = ["Фото готово к публикации."]
-    return "\n\nРекомендации:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(tips[:4], 1))
+        tips = ["Проверьте, что товар виден целиком, а блики не закрывают важные детали."]
+    return "\n\nРекомендации:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(tips, 1))
 
 
 def stream_recommendations(data: dict):
@@ -175,26 +172,22 @@ def stream_recommendations(data: dict):
         return
 
     metrics_block, prompt = _build_prompt(data)
-    yield metrics_block
+    yield metrics_block + _fallback_recommendations(data) + "\n\nКомментарий модели:\n"
 
     try:
         stream = _client.chat.completions.create(
             model=OLLAMA_MODEL,
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.7,
+            temperature=0.1,
             max_tokens=MAX_TOKENS,
             timeout=OLLAMA_TIMEOUT,
             stream=True,
         )
-        answer = []
         for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content:
-                answer.append(chunk.choices[0].delta.content)
                 yield chunk.choices[0].delta.content
-        if "Рекомендации" not in "".join(answer):
-            yield _fallback_recommendations(data)
-    except Exception as e:
-        yield f"\n{LLM_ERROR_PREFIX}: {str(e)}. Проверьте, запущен ли сервер."
+    except Exception:
+        yield f"\n{LLM_ERROR_PREFIX}. Использованы локальные советы."
 
 
 def get_recommendations(data: dict):

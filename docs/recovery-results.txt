@@ -1,0 +1,9 @@
+ Container labjpg-ml-1 Stopping
+ Container labjpg-ml-1 Stopped
+Error reported
+ Container labjpg-ml-1 Starting
+ Container labjpg-ml-1 Started
+ Container labjpg-ml-1 Waiting
+ Container labjpg-ml-1 Healthy
+Retry OK ✅ 7.5/10
+Same name OK ❌ 4.0/10

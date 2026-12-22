@@ -113,6 +113,7 @@ class StatisticsTest(unittest.TestCase):
         rt = db_repo.get_response_time_stats(*PERIOD)
         self.assertGreaterEqual(rt['measured'], 3)
         self.assertGreaterEqual(rt['over_limit'], 1)
+        self.assertLess(rt['cv_over_limit'], rt['over_limit'])
         self.assertGreaterEqual(rt['total_max_s'], 31.0)
         self.assertGreaterEqual(len(db_repo.get_response_times(*PERIOD)), 3)
 

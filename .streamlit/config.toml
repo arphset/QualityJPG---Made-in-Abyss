@@ -6,8 +6,9 @@ gatherUsageStats = false
 toolbarMode = "viewer"
 
 [server]
-enableCORS = false
-enableXsrfProtection = false
+maxUploadSize = 10
+enableCORS = true
+enableXsrfProtection = true
 # Файловое хранилище не раздаётся как статика (S.01.03, задача 7.2)
 enableStaticServing = false
 

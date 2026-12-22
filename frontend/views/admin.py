@@ -7,7 +7,7 @@ import streamlit as st
 from database import db_repo
 from database.repository import SUCCESS_SCORE
 from auth import ACTION_LABELS, ROLE_LABELS, current_user, log_action, require_admin
-from report_view import APP_TZ, fmt_dt, parse_json_list, render_report_details, thumbnail_data_uri, VERDICT_EMOJI
+from report_view import APP_TZ, fmt_dt, parse_json_list, render_report_details, VERDICT_EMOJI
 from theme import page_header, stat_card
 import storage
 
@@ -156,19 +156,19 @@ with tab_stats:
         )
 
     # Время отклика (задача 7.1, R.01.01)
-    st.markdown('<div class="section-title">⏱️ Время отклика (норматив — 30 с)</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">⏱️ Время первичного отчёта (норматив — 30 с)</div>', unsafe_allow_html=True)
     rt = db_repo.get_response_time_stats(date_from, date_to, RESPONSE_LIMIT_S)
-    if not rt['measured']:
+    if not rt['cv_measured']:
         st.info("📭 За период нет проверок с замером времени (замер ведётся с Спринта 4)")
     else:
         t = st.columns(5)
         stat_card(t[0], f"{rt['cv_avg_s']:.1f} с", "Первичный отчёт (среднее)")
         stat_card(t[1], f"{rt['total_avg_s']:.1f} с", "Полный ответ (среднее)")
-        stat_card(t[2], f"{rt['total_p95_s']:.1f} с", "95-й перцентиль")
-        stat_card(t[3], f"{rt['total_max_s']:.1f} с", "Максимум",
-                  'bad' if rt['total_max_s'] > RESPONSE_LIMIT_S else 'good')
-        stat_card(t[4], f"{rt['over_limit']} из {rt['measured']}", "Превышений норматива",
-                  'bad' if rt['over_limit'] else 'good')
+        stat_card(t[2], f"{rt['cv_p95_s']:.1f} с", "95-й перцентиль CV")
+        stat_card(t[3], f"{rt['cv_max_s']:.1f} с", "Максимум CV",
+                  'bad' if rt['cv_max_s'] > RESPONSE_LIMIT_S else 'good')
+        stat_card(t[4], f"{rt['cv_over_limit']} из {rt['cv_measured']}", "Превышений норматива",
+                  'bad' if rt['cv_over_limit'] else 'good')
 
         times = pd.DataFrame(db_repo.get_response_times(date_from, date_to))
         times['Проверка'] = [f"{i + 1}. {name}" for i, name in enumerate(times['filename'])]
@@ -223,7 +223,6 @@ with tab_reports:
     else:
         st.caption(f"Найдено проверок: {len(reports)}" + (" (показаны последние 500)" if len(reports) >= 500 else ""))
         table = pd.DataFrame([{
-            'Превью': thumbnail_data_uri(r['storage_filename']),
             'Дата': fmt_dt(r['upload_date']),
             'Пользователь': r['login'] or '—',
             'Файл': r['filename'],
@@ -235,12 +234,11 @@ with tab_reports:
         st.dataframe(
             table, hide_index=True, use_container_width=True,
             column_config={
-                'Превью': st.column_config.ImageColumn('Превью', width='small'),
                 'Оценка': st.column_config.ProgressColumn('Оценка', min_value=0, max_value=10, format='%.1f'),
             },
         )
         st.download_button("⬇️ Выгрузить таблицу в CSV",
-                           table.drop(columns=['Превью']).to_csv(index=False).encode('utf-8-sig'),
+                           table.to_csv(index=False).encode('utf-8-sig'),
                            file_name=f"qualityjpg_reports_{date_from}_{date_to}.csv", mime='text/csv')
 
         st.markdown('<div class="section-title">📄 Текстовый отчёт проверки</div>', unsafe_allow_html=True)

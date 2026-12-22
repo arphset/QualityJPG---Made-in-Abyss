@@ -19,9 +19,16 @@ COMPOSITION_CAP = 2.5
 FILL_OK = 0.25          # доля кадра под объектом, начиная с которой штрафа нет
 FILL_MIN = 0.05
 MIN_GOOD_SIDE = 800
-MIN_SIDE = 300
-RESOLUTION_PENALTY_MAX = 4.0   # при 300 px и меньше; 600 px — около 1 балла (штраф растёт нелинейно)
+MIN_GOOD_SHORT = 600
+RESOLUTION_PENALTY_MAX = 4.0
 FILE_QUALITY_CAP = 4.5
+
+
+def resolution_penalty(width, height):
+    """Fraction of a reference 800×600 view lost at native scale, without cropping."""
+    short, long = sorted((width, height))
+    scale = min(1.0, long / MIN_GOOD_SIDE, short / MIN_GOOD_SHORT)
+    return RESOLUTION_PENALTY_MAX * (1 - scale ** 2)
 
 
 def _clamp01(x):
@@ -37,6 +44,22 @@ def _severity(result, key, flag):
 
 def _fmt(value):
     return f"{value:.1f}"
+
+
+def opinion_limit(result):
+    """Fixed linear conversion from the KonIQ checkpoint scale to 1..10."""
+    value = result.get("musiq")
+    return 10. if value is None else round(1 + 9 * _clamp01(value / 100), 1)
+
+
+def scene_penalties(r):
+    # A hotspot is local. Deduct only the part not explained by global clipping.
+    glare = max(0., 1.5 * r.get("glare_risk", 0) - 2 * r.get("highlight_severity", 0))
+    return [
+        ("Возможный блик с потерей деталей", glare),
+        ("Чёрные поля занимают часть кадра", 2 * _clamp01(r.get("bar_fraction", 0) / .5)),
+        ("Возможная обрезка объекта у границ кадра", .5 if r.get("edge_contacts", 0) >= 2 else 0.),
+    ]
 
 
 def calculate_quality_score(analysis_result: dict) -> dict:
@@ -110,15 +133,19 @@ def calculate_quality_score(analysis_result: dict) -> dict:
     # 4. КАЧЕСТВО ФАЙЛА
     file_quality = []
     if r.get("image_width") and r.get("image_height"):
-        long_side = max(r["image_width"], r["image_height"])
-        lack = _clamp01((MIN_GOOD_SIDE - long_side) / (MIN_GOOD_SIDE - MIN_SIDE))
         file_quality.append((f"Низкое разрешение ({r['image_width']}x{r['image_height']})",
-                             RESOLUTION_PENALTY_MAX * lack ** 1.5))
+                             resolution_penalty(r["image_width"], r["image_height"])))
     file_quality.append(("Артефакты сжатия JPEG", 2.0 * _severity(r, "compression_severity", "is_compressed")))
     file_quality.append(("Цифровой шум", 1.5 * _severity(r, "noise_severity", "is_noisy")))
     apply_group(file_quality, FILE_QUALITY_CAP)
 
-    score = max(1.0, min(10.0, score))
+    # The model and the rule-based detector may see the same blur or noise.
+    # Take the stricter score rather than adding the two losses.
+    rule_score = round(max(1., score), 1)
+    limit = opinion_limit(r)
+    apply("Оценка снимка целиком (MUSIQ)", max(0., rule_score - limit))
+    apply_group(scene_penalties(r), 2.)
+    score = round(max(1.0, min(10.0, score)), 1)
 
     if score >= 9.0:
         verdict, emoji = "Отлично", "🏆"
@@ -137,4 +164,7 @@ def calculate_quality_score(analysis_result: dict) -> dict:
         "emoji": emoji,
         "penalties": penalties,
         "max_score": 10.0,
+        "rule_score": rule_score,
+        "opinion_limit": limit if r.get("musiq") is not None else None,
+        "version": 3,
     }

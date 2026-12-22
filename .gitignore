@@ -44,3 +44,8 @@ assets/background.mp3
 # OS
 .DS_Store
 Thumbs.db
+/dataset/
+*.dump
+
+/models/runtime/
+/models/*.pth

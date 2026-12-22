@@ -155,7 +155,7 @@ class DatabaseRepository:
         """Сохранить результат анализа в БД. Возвращает ID записи."""
         query = """
         INSERT INTO analysis_results (
-            filename, storage_filename, overall_score, verdict,
+            filename, storage_filename, overall_score, verdict, rule_score, opinion_limit,
             acf_score, laplacian_global, laplacian_local_median,
             sobel_variance, sharpness_index,
             brightness, overexposed_pct, underexposed_pct,
@@ -164,7 +164,7 @@ class DatabaseRepository:
             resolution, file_size_kb, user_id,
             cv_time_ms, llm_time_ms, total_time_ms
         ) VALUES (
-            %(filename)s, %(storage_filename)s, %(overall_score)s, %(verdict)s,
+            %(filename)s, %(storage_filename)s, %(overall_score)s, %(verdict)s, %(rule_score)s, %(opinion_limit)s,
             %(acf_score)s, %(laplacian_global)s, %(laplacian_local_median)s,
             %(sobel_variance)s, %(sharpness_index)s,
             %(brightness)s, %(overexposed_pct)s, %(underexposed_pct)s,
@@ -189,6 +189,8 @@ class DatabaseRepository:
         params = {
             'filename': data.get('filename', ''),
             'storage_filename': storage_filename,
+            'rule_score': data.get('rule_score'),
+            'opinion_limit': data.get('opinion_limit'),
             'overall_score': data.get('overall_score', 0),
             'verdict': data.get('verdict', ''),
 
@@ -269,8 +271,12 @@ class DatabaseRepository:
             WHERE a.id = %(id)s
         """
         record = self._fetch_one(query, {'id': analysis_id})
-        if record and requester and requester.get('role') != 'admin' and record['user_id'] != requester.get('id'):
+        if not requester or not requester.get('id'):
             return None
+        if record and record['user_id'] != requester['id']:
+            if requester.get('role') != 'admin':
+                return None
+            record['storage_filename'] = None  # Администратору доступен текст чужого отчёта
         return record
 
     # ==========================================
@@ -401,6 +407,11 @@ class DatabaseRepository:
         query = """
             SELECT
                 COUNT(total_time_ms) AS measured,
+                COUNT(cv_time_ms) AS cv_measured,
+                COUNT(*) FILTER (WHERE cv_time_ms > %(limit_ms)s) AS cv_over_limit,
+                ROUND(MAX(cv_time_ms) / 1000.0, 2)::float AS cv_max_s,
+                ROUND((percentile_cont(0.95) WITHIN GROUP (ORDER BY cv_time_ms) / 1000.0)::numeric, 2)::float
+                    AS cv_p95_s,
                 ROUND(AVG(cv_time_ms) / 1000.0, 2)::float AS cv_avg_s,
                 ROUND(AVG(llm_time_ms) / 1000.0, 2)::float AS llm_avg_s,
                 ROUND(AVG(total_time_ms) / 1000.0, 2)::float AS total_avg_s,
